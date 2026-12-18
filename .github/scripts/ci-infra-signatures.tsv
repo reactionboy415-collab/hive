@@ -38,6 +38,7 @@ module-cache-incomplete	step	\bopen /mnt/gomod-local/[^\s@]+@v[^/\s]+/\S+: no su
 disk-full	step	No space left on device
 lint-no-go-files	step	context loading failed: no go files to analyze
 lint-timeout	step	level=error msg="Timeout exceeded
+network-timeout	step	\blookup: context deadline exceeded$
 runner-lost	annotation	The self-hosted runner lost communication with the server
 # Node-local tool cache clobbered by concurrent setup-go/setup-node on a fresh
 # node (#10234, 2026-10-02): "Found in cache" then an empty go path, a copyfile
