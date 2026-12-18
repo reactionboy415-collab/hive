@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -329,6 +331,30 @@ func roleTrustRequest(t *testing.T, s *Server, role, user string) map[string]any
 	return body
 }
 
+// The role-trust answer carries is_owner so a runner can tell whether the
+// one exemption from the self-review rule applies to it. It is the explicit
+// owner check: a merger who is not an owner answers false.
+func TestRoleTrustReportsIsOwner(t *testing.T) {
+	s := localClankerTestServer(t)
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{"hive-owner", "alice:merger"}
+
+	if body := roleTrustRequest(t, s, "reviewer", "hive-owner"); body["is_owner"] != true {
+		t.Fatalf("is_owner = %v for the configured owner, want true", body["is_owner"])
+	}
+	if body := roleTrustRequest(t, s, "reviewer", "Hive-Owner"); body["is_owner"] != true {
+		t.Fatalf("is_owner = %v for the owner spelled with different case, want true", body["is_owner"])
+	}
+	// A merger with a valid role grant is not an owner.
+	if body := roleTrustRequest(t, s, "reviewer", "alice"); body["is_owner"] != false {
+		t.Fatalf("is_owner = %v for a non-owner merger, want false", body["is_owner"])
+	}
+	// The field is present and false for an anonymous caller too.
+	body := roleTrustRequest(t, s, "reviewer", "")
+	if got, ok := body["is_owner"]; !ok || got != false {
+		t.Fatalf("anonymous is_owner = %v (present=%v), want false and present", got, ok)
+	}
+}
+
 // The role-trust query is public. A junk or huge role from an anonymous caller
 // must be audited as the fixed "invalid", never verbatim: a raw value could
 // push the rotated audit history out or forge a ", reason=granted" pair into
@@ -395,5 +421,34 @@ func TestRoleTrustIdentifiedJunkRoleIsInvalid(t *testing.T) {
 	}
 	if rows[0].User != "alice" || rows[0].Detail != "role=invalid, reason=unknown agent role: refusing" {
 		t.Fatalf("audit row = %q %q", rows[0].User, rows[0].Detail)
+	}
+}
+
+// hivecommons/hive#25104: a refusal is the gate deciding, not a hub fault, so
+// it logs at Info and stays out of the slog feed's
+// unclassified_error_repeated self-report; only a missing hive config logs at
+// Warn. The refusal is still audited either way.
+func TestClankerGateRefusalLogLevel(t *testing.T) {
+	s := localClankerTestServer(t)
+	resetClankerRefusalGate(t)
+	var buf bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	roleTrustRequest(t, s, "reviewer", "")
+	out := buf.String()
+	if !strings.Contains(out, "local Clanker role trust refused") || !strings.Contains(out, "level=INFO") {
+		t.Fatalf("anonymous refusal log = %q, want it at INFO", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("anonymous refusal logged at WARN: %q", out)
+	}
+	if rows := clankerRefusalAuditRows(s); len(rows) != 1 {
+		t.Fatalf("got %d refusal audit rows, want 1", len(rows))
+	}
+
+	buf.Reset()
+	s.recordClankerGateRefusal("alice", "reviewer", clankerConfigUnavailableReason)
+	if out := buf.String(); !strings.Contains(out, "level=WARN") {
+		t.Fatalf("config-unavailable refusal log = %q, want it at WARN", out)
 	}
 }

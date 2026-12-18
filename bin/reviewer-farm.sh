@@ -31,11 +31,19 @@
 #   HIVE_REVIEWER_TOKEN_FILE        file holding that token (default ~/.config/hive/reviewer-token)
 #   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner
+#   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
+#                                   (owner/name). Empty (default) means every
+#                                   repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    claim expiry seconds (default 1800)
 #   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
 #                                   Default: agent-launch.sh --exec claude -p
+#   HIVE_REVIEWER_FARM_FANOUT       1 makes each worker fan out one read-only
+#                                   sub-agent per configured perspective and
+#                                   submit the collected array once (default 0:
+#                                   one agent turn reviews every perspective
+#                                   serially, exactly as before)
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the reviewer agent process. Nothing in this script
@@ -58,8 +66,15 @@ fi
 
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
+# The reviewer agent delivers through bin/hive-review-verdict.sh, which reads
+# HIVE_URL from its own environment. Export it so the worker's child process
+# talks to the same hive this farm just passed the gate against.
+export HIVE_URL
 WORKERS="${HIVE_REVIEWER_FARM_WORKERS:-5}"
 ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
+# Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
+# it through REPOS to skip queue rows the farm's grant does not cover.
+REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
 SESSIONS_FILE="$STATE/sessions"
@@ -74,6 +89,9 @@ RENEW_SEC="${HIVE_REVIEWER_FARM_RENEW_SEC:-$(( CLAIM_TTL / 3 ))}"
 QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
 WORKDIR="${HIVE_REVIEWER_FARM_WORKDIR:-$ROOT_DIR}"
 POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
+# Opt-in only. Off is today's behaviour: one agent turn judges every
+# perspective in one session, serially.
+FANOUT="${HIVE_REVIEWER_FARM_FANOUT:-0}"
 LOG_DIR="$STATE/logs"
 export HIVE_REVIEWER_FARM_STATE="$STATE"
 
@@ -142,32 +160,109 @@ queue_json() {
 # dispatched@<sha> and says to skip it, and reviewing it again would duplicate
 # the in-flight review.
 reviewable_rows() {
-  jq -r '.items[]?
+  jq -r --arg repos "${REPOS:-}" '
+    ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
+    | .items[]?
     | select(.reviewed != true)
     | select((.pending_since // "") == "")
+    | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
 }
 
 build_prompt() {
   local repo="$1" number="$2" sha="$3"
+  if [[ "$FANOUT" == "1" ]]; then
+    build_fanout_prompt "$repo" "$number" "$sha"
+    return
+  fi
   cat <<PROMPT
 You are the hive reviewer agent running as a local Clanker worker.
 
-Read the reviewer policy at ${POLICY} and follow it exactly.
+Read the reviewer policy at ${POLICY} and follow it exactly, with one
+substitution: everywhere the policy says hive-review, use
+${ROOT_DIR}/bin/hive-review-verdict.sh (see Hard rules). The pod-only command submits
+through a directory that only exists inside the hive pod.
 
 Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
 other work. Another worker cannot claim this PR while you hold the claim, so do
 not wait for a second reviewer.
 
 Hard rules:
-- Post the review with ${ROOT_DIR}/bin/hive-review.sh, never with gh directly.
+- Deliver the review with ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo}
+  --number ${number} --head ${sha} --verdict-file <verdict.json> --body-file
+  <comment.md>, never with gh directly. hive-review.sh writes to the hive pod's
+  /var/run/hive-metrics and does not exist on this machine; the verdict command
+  is the off-pod path. The hive posts the comment with its App identity and
+  appends the footer naming the contributor whose grant authorized it.
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never merge,
   never close, never push to the PR branch, and never edit labels or titles.
-- Write a structured verdict with --verdict-file for every perspective the hive
-  configured. A clean PR still gets a full verdict.
+- Write a structured verdict with --verdict-file. The off-pod route records ONE
+  perspective per call and posts one comment per call, so deliver your main
+  judgement (correctness for a defect review, intent-alignment for a scope
+  review) in a single call carrying the full comment. A clean PR still gets a
+  full verdict; skip a verdict only if you genuinely could not read the PR, and
+  say so in your exit message.
 - If you cannot verify a finding, say so or drop it. Do not invent evidence.
 
 When the review is posted and the verdict is recorded, exit.
+PROMPT
+}
+
+# build_fanout_prompt is the opt-in fan-out variant
+# (HIVE_REVIEWER_FARM_FANOUT=1). The worker stays the only publisher: it
+# spawns one read-only sub-agent per configured perspective, collects their
+# verdict objects, and delivers the whole set in one submission. Read-only
+# sub-agents cannot double-post because they have no delivery path at all.
+build_fanout_prompt() {
+  local repo="$1" number="$2" sha="$3"
+  cat <<PROMPT
+You are the hive reviewer agent running as a local Clanker worker, in fan-out
+mode.
+
+Read the reviewer policy at ${POLICY} and follow it exactly.
+
+Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
+other work. Another worker cannot claim this PR while you hold the claim.
+
+Fan-out:
+- Spawn ONE sub-agent per perspective this hive configured, one perspective
+  each. Run them concurrently. The perspective list is the one the reviewer
+  policy names and the one the hive asks for on this PR; a sub-agent with no
+  perspective is not useful.
+- Give each sub-agent the PR, the head, the policy, and the perspective it
+  owns. Each returns ONE JSON verdict object in the policy's schema, with
+  "perspective" set to its perspective. A perspective that found nothing still
+  returns an object with "verdict":"approve", "findings":[], and a one-line
+  summary saying what it checked.
+- Every sub-agent is READ-ONLY. State this in each sub-agent's prompt:
+  it may read the repository, the PR diff, the changed files and the CI
+  results, and it must NOT run gh, must NOT run ${ROOT_DIR}/bin/hive-review.sh,
+  must NOT run ${ROOT_DIR}/bin/hive-review-verdict.sh, and must NOT post,
+  comment, label, review, approve, merge or close anything. Its only output is
+  its JSON verdict, handed back to you. It has no delivery path and must not
+  look for one.
+
+You are the only process that publishes:
+- Collect the reports. Drop or re-ask any report that is not valid JSON, names
+  another PR or head, or repeats a perspective. A missing perspective is worse
+  than a slow one.
+- Write the collected objects to one file as a JSON array.
+- Submit the array ONCE. If you deliver through the hive's local review relay:
+    ${ROOT_DIR}/bin/hive-review.sh ${number} --repo ${repo} --comment --body-file <review.md> --verdict-file <array.json>
+  If you deliver to a hive over HTTP:
+    ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo} --number ${number} --verdicts-file <array.json> --body-file <review.md>
+  Either way the hive validates every element, posts ONE comment-only review
+  for the whole array, and records every perspective. Never submit the reports
+  one at a time: that posts one comment per perspective and spends the PR's
+  verdict slots.
+
+Hard rules for you, unchanged:
+- The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never
+  merge, never close, never push to the PR branch, and never edit labels or
+  titles.
+- If you cannot verify a finding, say so or drop it. Do not invent evidence.
+
+When the review is posted and the array is recorded, exit.
 PROMPT
 }
 
@@ -432,7 +527,7 @@ stop_farm() {
 }
 
 usage() {
-  sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 main() {

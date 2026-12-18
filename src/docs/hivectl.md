@@ -39,7 +39,7 @@ podman cp hivectl-extract:/usr/local/share/hive/hivectl ~/.local/bin/hivectl
 podman rm hivectl-extract
 ```
 
-Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `edge`, `v4` → `stable`). It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes, naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
+Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `candidate`, `v4` → `stable`). It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes (excluding Go and Node test files and `testdata` fixtures), naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
 
 To build from source manually, run from the repository root:
 
@@ -725,6 +725,25 @@ Details worth knowing:
 - **The flow needs the claude CLI on this machine** (`npm i -g
   @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
   `ai_login.claude` is available.
+
+### owner-action — sign hub actions for your self-hosted hive
+
+```bash
+hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
+hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
+  --hive byo-alice--lab --owner alice --kind breaker --arg state=engage
+```
+
+A self-hosted hive runs an action queued from **My Hives** on the hub only with
+an approval signed by its owner's own key. `keygen` writes a new Ed25519 private
+key (mode 0600, never overwriting) and prints the `hub.owner_action_public_key`
+block to put in the hive's `hive.yaml`. `sign` prints one line of JSON (`id`,
+`kind`, `args`, `approval`) to paste into the My Hives dialog or send to
+`POST /api/hub/selfservice/hives/{id}/action`. `--owner` is the GitHub login
+that registered the hive; `--kind` is `upgrade`, `switch_channel`, `restart`,
+`breaker` or `reset_agent_restarts`; `--ttl` defaults to 10m (at most 15m). Both
+commands run locally and contact neither the hub nor the hive. See
+[Upgrade, restart or pause a self-hosted hive from the hub](hosted-hub.md#5-upgrade-restart-or-pause-a-self-hosted-hive-from-the-hub).
 
 ### tui — live terminal dashboard
 

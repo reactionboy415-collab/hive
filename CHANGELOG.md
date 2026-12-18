@@ -11,6 +11,115 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.305.0)
+
+### Added
+
+- A local reviewer Clanker can now fan out one read-only sub-agent per review perspective (`HIVE_REVIEWER_FARM_FANOUT=1`) and deliver the collected reports as one array: the external review-verdict route accepts an array as well as a single verdict, validates every element (same PR, same head, no repeated perspective), posts ONE comment-only review for the whole set, and records every perspective, so a five-perspective review costs one review comment and five sub-agent turns instead of a serial loop. Sub-agents are read-only and have no delivery path; only the parent worker posts and submits. Off by default, and a single-object submission behaves exactly as before.
+
+## 2026-12-18 (v6.304.0)
+
+### Added
+
+- The Activity Monitor now shows whose Clanker is acting instead of only a robot glyph: a contributor's GitHub avatar stands in the PR/issue link's author slot and in the status chevron wherever a clanker is the next mover, the claim holder ("Held by:"), or the worker on a lit PR in progress, so an operator can tell at a glance which relay is on an item without hovering. A row that knows no login keeps the existing glyph, and a face that fails to load falls back to that same glyph rather than leaving a hole in the row. Extends the per-person clanker display added in #22383.
+
+## 2026-12-18 (v6.303.2)
+
+### Fixed
+
+- `hivectl` bootstrap no longer refuses a staged binary because of test-only changes under `src/pkg/hivectl`, falls back to `:candidate` (not v7's `:edge`) on a v6 checkout, and explains how to build `hivectl` from the checkout when no matching image is published.
+
+## 2026-12-18 (v6.303.1)
+
+### Fixed
+
+- Stop hub rollout-watcher goroutines leaking out of tests (#25123)
+
+## 2026-12-18 (v6.303.0)
+
+### Added
+
+- Added the `hive-doctor` role for contributor relays to diagnose a hive using its existing health, status, version, provider-quota, relay, queue and CI signals and report findings with hive identity and version. The role requires an explicit per-contributor grant, appears in the existing Hive Doctors section when run by a ClankeR, and uses a filing helper shipped in the contributor image and available in native mode, with duplicate searches and local courtesy write limits ([#24939](https://github.com/hivecommons/hive/issues/24939)).
+
+## 2026-12-18 (v6.302.0)
+
+### Added
+
+- GET /api/review/queue entries now carry per-head review timing for clients such as Buzzsaw: review_requested_at (the head's earliest perspective dispatch), perspectives[] with each run's started_at/done_at, and throttled_intervals[] recording when review was withheld for provider headroom (provider-headroom/provider-budget holds are now kept in the dispatch state as durable intervals). All fields are absent when the dispatch state knows nothing for the head, so clients can keep falling back to their own estimates. ([#24919](https://github.com/hivecommons/hive/issues/24919))
+- Hive owners can use Ask Hive from the hub's Fleet page for eligible self-hosted hives behind NAT or a tailnet. Ask uses the outbound tunnel and reports when the hive is unreachable ([#25116](https://github.com/hivecommons/hive/issues/25116)).
+
+### Fixed
+
+- A Copilot contributor relay held as `quota_unmeasurable` now says why: Copilot has no built-in quota reader. The startup warning names the three ways out (a capped `pay_per_use` budget, a reading file, or `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`). Fixes hivecommons/hive#25126.
+
+### Security
+
+- Inbox items and folders now support per-identity access lists; existing custom folders migrate as shared folders with their filings intact (an owner can make one private afterwards), and viewers can only archive or trash items into mailboxes they can open. Inbox-backed Knowledge facts are withheld from read-role callers, including contributor-token exports ([#24942](https://github.com/hivecommons/hive/pull/24942)).
+
+## 2026-12-18 (v6.301.0)
+
+### Added
+
+- **Governor: live budget pace and pace offload recommendation (show-only).** Each governor tick now feeds the pace offload policy real numbers: the budget window's actual against expected spend, the hive agent roles ranked by spend (never the supervisor), and the connected contributor relays that could take one (online, model accepted, approved tier, not already on that role). The recommended step is logged whenever it changes and is readable at `GET /api/governor/budget-pace` and through the admin MCP's new `budget_pace_read`, so Buzzsaw and owners see the same pace line. Nothing is assigned yet: in every mode, `on` included, `acting` is `false` and the status says so ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+### Fixed
+
+- **Contributor relay credits a Claude run with its own session, not the newest one on the machine.** For the `claude` and `litellm` backends the relay read the run's model, token usage, effort, LiteLLM upstream and audit transcript from the newest Claude Code transcript of any project, so a contributor's own interactive session or a second relay could have its model and tokens credited to the hive task, and the reported model appeared to change mid-run. The relay now reads only the project directory for the directory it launched `claude` in, and only files written since it started; with no such file it reports no model or usage rather than another session's (#25107).
+
+## 2026-12-18 (v6.300.2)
+
+### Fixed
+
+- ACMM gap filing no longer drops `ai-fix-requested` when the `acmm` label cannot be created: only the label that failed is left off, and the dashboard response, the one-click result and the admin MCP batch item name it in `labels_missing` instead of reporting a plain create, so a gap issue that may never reach the work queue is never reported as filed cleanly ([#25113](https://github.com/hivecommons/hive/issues/25113)).
+
+## 2026-12-18 (v6.300.1)
+
+### Fixed
+
+- Local Clanker role-trust refusals (an anonymous probe, no contributor profile, no grant) now log at Info instead of Warn, so they no longer file `unclassified_error_repeated` self-reports; they are still audited, and a missing hive configuration still logs at Warn.
+
+## 2026-12-18 (v6.300.0)
+
+### Added
+
+- The governor can compute the inference budget's pace (actual against expected spend, projected exhaustion) and decide, one step at a time, which hive agent role to hand to an eligible contributor and when to hand it back. `governor.budget.pace_offload` (`off | recommend | on`, default `recommend`) and `governor.budget.pace_offload_policy` are accepted ahead of the dashboard and assignment wiring ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+## 2026-12-18 (v6.299.0)
+
+### Added
+
+- **A contributor above newcomer can fix a rework PR they cannot push to, with a push key the hive lends** ([#25022](https://github.com/hivecommons/hive/issues/25022)). Since #25016 a PR's rework goes only to a relay whose contributor can push to its branch, which on a hive with few writers leaves the PR waiting for its author. The new `hub.contribute_fix_lent_push` (`off` by default, `fallback` or `always`, under Governor → Hub → Contributor queue) lets the hive hand such a PR to a relay at or above `hub.contribute_fix_lent_push_min_tier` (default `trusted`) and lend that one task a short-lived, one-repository key, sent in a new `fix_push_credential` frame after the relay accepts, renewed with the heartbeat and revoked when the task ends. Relays opt in with the `fix_lent_push_v1` capability; a refused lent push returns the PR without counting an attempt or holding the contributor. This is the hub half; the relay's push command ships separately.
+
+## 2026-12-18 (v6.298.5)
+
+### Security
+
+- The owner of a self-hosted hive can upgrade, switch channel, restart, pause or resume it from My Hives on the hub: the action travels in the heartbeat reply, runs only with an approval signed by the owner's own key enrolled on the hive (`hivectl owner-action keygen` / `sign`), never runs twice, and its result shows on the hub. ([#24408](https://github.com/hivecommons/hive/issues/24408), [#24789](https://github.com/hivecommons/hive/issues/24789))
+
+## 2026-12-18 (v6.298.4)
+
+### Fixed
+
+- A fix-pr for a PR another contributor opened now says whose PR it is and asks the relay to sign off only the commits it adds, and a PR nobody connected can push to is shown as waiting: the relay card and the Activity monitor say it waits for someone who can push ([#25016](https://github.com/hivecommons/hive/issues/25016)).
+
+## 2026-12-18 (v6.298.3)
+
+### Fixed
+
+- A local reviewer-farm worker can now deliver a review from an operator's laptop: the worker prompt points at `bin/hive-review-verdict.sh` and the external verdict route instead of the pod-only `hive-review.sh`, `HIVE_URL` is exported so the client targets the hive the farm gated against, and `HIVE_REVIEWER_FARM_REPOS` keeps a single-repository farm from claiming work its grant does not cover (#25102).
+
+## 2026-12-18 (v6.298.2)
+
+### Fixed
+
+- The ACMM gap-issue preview (`GET /api/acmm/issues`, the admin MCP `acmm.file_issues` preview) now waits out a constrained GitHub API budget exactly like the ACMM evaluation does — a deferred preview reports the budget reason instead of scanning — and, when it does run, lists the repository's open issues once for the whole batch instead of once per criterion (#25075).
+
+## 2026-12-18 (v6.298.1)
+
+### Fixed
+
+- The dashboard's one-click ACMM gap filing (and the admin MCP batch that shares it) now reuses a matching open Linear issue instead of creating a duplicate, and a reused issue is audited as `hive_issue_reused` instead of `hive_issue_created`, so the issue-created counts and the audit log no longer record a reuse as a new issue (#25074).
+
 ## 2026-12-18 (v6.298.0)
 
 ### Added

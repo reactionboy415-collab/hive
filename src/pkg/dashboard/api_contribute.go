@@ -804,6 +804,10 @@ func (s *Server) sanitizeClankerRole(role string) string {
 	return role
 }
 
+// clankerConfigUnavailableReason is the one refusal that reports a hive fault
+// rather than the gate deciding, so it is the one refusal logged at Warn.
+const clankerConfigUnavailableReason = "hive configuration unavailable: trust state unknown"
+
 func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 	if s == nil {
 		return
@@ -822,7 +826,17 @@ func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 		return
 	}
 	if s.logger != nil {
-		s.logger.Warn("[contribute] local Clanker role trust refused",
+		// Info, not Warn (hivecommons/hive#25104): a refusal is the gate
+		// working as designed (an anonymous probe, no profile, no grant),
+		// and the audit row below is its durable record. At Warn the slog
+		// feed filed anonymous probes of these public routes fleet-wide as
+		// unclassified_error_repeated (7 in 10m on one hive). Only a missing
+		// hive config, which is a hub fault, stays at Warn.
+		level := slog.LevelInfo
+		if reason == clankerConfigUnavailableReason {
+			level = slog.LevelWarn
+		}
+		s.logger.Log(context.Background(), level, "[contribute] local Clanker role trust refused",
 			"username", auditUser, "role", role, "reason", reason)
 	}
 	if s.audit != nil {
@@ -847,7 +861,7 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 		return false, reason, nil
 	}
 	if s == nil || s.deps == nil || s.deps.Config == nil {
-		reason := "hive configuration unavailable: trust state unknown"
+		reason := clankerConfigUnavailableReason
 		s.recordClankerGateRefusal(username, role, reason)
 		return false, reason, nil
 	}
@@ -888,6 +902,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 	resp := map[string]any{
 		"role":    role,
 		"allowed": false,
+		// is_owner is always present and a boolean so a runner can read it
+		// without a missing-key case; only a resolved caller can make it
+		// true.
+		"is_owner": false,
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
@@ -898,6 +916,12 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp["github_username"] = username
+	// is_owner lets a runner tell that the caller is the hive owner, which
+	// is the one exemption from "a reviewer may not review its own work".
+	// It is the explicit owner check, not the trust tier: a merger who is
+	// not an owner answers false here and is still refused as
+	// author_self_review if the worker authors the PR.
+	resp["is_owner"] = s.isOwnerLogin(username)
 	if role != rawRole {
 		// Not a configured agent name. Refuse without consulting the gate,
 		// so junk can never be evaluated as an agent literally named

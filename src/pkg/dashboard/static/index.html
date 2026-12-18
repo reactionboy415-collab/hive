@@ -1568,6 +1568,7 @@
     .ham-author-ico.ham-author-hive { color: var(--blue); }
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
+    .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
     .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
@@ -6243,6 +6244,15 @@
     .inbox-folders-group-title { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-subtle); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-folders-toggle { display: none; }
 
+
+    .inbox-folder-privacy { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 var(--sp-1); min-height: var(--tap-target); }
+    .inbox-folder-privacy:hover, .inbox-folder-privacy:focus-visible { color: var(--accent); }
+    .inbox-privacy-toggle { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    .inbox-privacy-people { border: 1px solid var(--line-subtle); border-radius: var(--r); padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); max-height: 40vh; overflow: auto; }
+    .inbox-privacy-person { display: flex; gap: var(--sp-2); align-items: center; min-height: var(--tap-target); font-size: var(--fs-sm); }
+    .inbox-privacy-person-role { margin-left: auto; text-transform: uppercase; letter-spacing: 0.03em; }
+    .inbox-private-pill { color: var(--amber); }
+    .inbox-empty-shared { padding: var(--sp-5); text-align: center; }
     .inbox-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-3); }
     .inbox-input-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .kc-pill.inbox-input-chip { position: relative; border: var(--line-width) dashed var(--border); background: transparent; color: var(--muted); font-family: inherit; font-weight: 400; cursor: help; }
@@ -25649,6 +25659,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const r = stageTrackerReworkOf(item);
       if (!r) return '';
       if (r.state === 'requested' && r.evidence === 'queued') return 'queued';
+      // Nobody connected can push to the PR's branch (hivecommons/hive#25016).
+      if (r.state === 'requested' && r.evidence === 'no_pusher') return 'nobody can push';
       // A DCO ask on the pushed head queues no re-review (hivecommons/hive#17789).
       if (r.state === 'pushed' && /^(dco-missing|hive-signoff-attribution)$/.test(String(item.reason || '').trim())) return 'sign-off owed';
       return STAGE_TRACKER_REWORK_WORDS[r.state];
@@ -25703,10 +25715,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'pushed':
           return who + ' pushed a new head' + (since ? ' ' + since : '') + (stageTrackerReReviewOwedByHive(item) ? ' · hive reviewer owes the ' + stageTrackerReReviewWord(item) : ' · re-review pending');
         case 'in_progress':
-          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '');
+          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '') + (r.lent_push ? ' · pushing with a key lent by the hive' : '');
         case 'acknowledged':
           return who + ' acknowledged · activity on the PR' + (since ? ' ' + since : '');
         default:
+          if (r.evidence === 'no_pusher') return 'rework waiting · no connected clanker can push to this branch';
           if (r.evidence === 'queued') return 'rework queued for ' + who + "'s clanker" + (r.ahead ? ' · ' + r.ahead + ' ahead' : '') + (since ? ' · queued ' + since : '');
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }
@@ -26117,7 +26130,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
       const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
+      // A clanker's contributor face stands where the robot glyph was: the
+      // link names the item, the face names whose relay is on it (operator
+      // ask, 2026-12). No login -> the glyph, exactly as before.
+      const authorCls = 'ham-author-ico ham-author-' + esc(ak);
+      const authorIco = typeof clankerFace === 'function' ? clankerFace(ak, author, authorCls, who) : stageTrackerIcon(ak, authorCls, who);
+      // Only a glyph accepts the per-person <title>; a face keeps its own.
+      const ico = typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(authorIco, author) : authorIco;
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -26129,6 +26149,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerStageActor(item) {
       const sa = item && item.stage_actor;
       return sa && typeof sa === 'object' && sa.kind ? sa : null;
+    }
+    // The login whose face stands for the next mover: stage_actor's login, but
+    // only when stage_actor is the same kind the chevron shows. The stage-0
+    // "new" path can name the author's kind while stage_actor is someone
+    // else, and a face must never show the wrong account. '' -> the glyph.
+    function stageTrackerActorFaceLogin(item, actorKind) {
+      const sa = stageTrackerStageActor(item);
+      return sa && String(sa.kind) === String(actorKind) ? String(sa.login || '') : '';
     }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
@@ -27048,7 +27076,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // decision the row carries itself (045 / 085 with decision_needed,
       // which the server leaves out of human_attention past the gate).
       const humanRequired = typeof stageTrackerHumanAttentionOf !== 'function' || !!stageTrackerHumanAttentionOf(item) || (typeof stageTrackerNeedsHumanAsk === 'function' && !!stageTrackerNeedsHumanAsk(item));
-      const actorIco = actorKind && (!humanIcon || humanRequired) ? stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind) : '';
+      // The next mover's face when a clanker is it: the server's stage_actor
+      // carries the login, used only when it names the same kind. Without
+      // one, the kind's glyph (unchanged).
+      const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      const actorIco = actorKind && (!humanIcon || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+        : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.
       const humanReason = (!humanIcon || humanRequired) && typeof stageTrackerHumanReason === 'function' ? stageTrackerHumanReason(item, actorKind) : '';
@@ -27063,7 +27099,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // holder's own kind icon stands where the actor icon would
       // (hivecommons/hive#15541).
       const holderKind = claimant ? stageTrackerClaimantIconKind(claimant) : '';
-      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      // The claim holder's face when the holder is a clanker: claimant.login
+      // is the contributor's GitHub login (c-<hex> ids never reach here).
+      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs))
+          : stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)))
+        : '';
       // The holder's clanker counts ride the icon's own hover (hivecommons/hive#22383).
       const holderIco = holderSvg && claimant.login && typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(holderSvg, claimant.login) : holderSvg;
       // Static chevrons carry no data-motion: the CSS only animates the two
@@ -27190,7 +27232,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // known keeps the bare word. Guarded: harnesses lift by name.
         const progressActor = typeof stageTrackerPRProgressActor === 'function' && active && !sg.cap && sg.number === STAGE_TRACKER_PR_COLUMN && !sg.detour && !gateWord ? stageTrackerPRProgressActor(item, wordText) : null;
         const progressHolderHtml = holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
-        const progressIco = progressActor && !actorIco && !holderIco ? stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who) : '';
+        // progressActor.who is "@login" (or a hive agent's name); only the
+        // "@login" form carries a face, and only for a clanker.
+        const progressLogin = progressActor && /^@/.test(String(progressActor.who || '')) ? String(progressActor.who).replace(/^@/, '') : '';
+        const progressLabel = progressActor ? 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who : '';
+        const progressIco = progressActor && !actorIco && !holderIco
+          ? (typeof clankerFace === 'function'
+            ? clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)
+            : stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', progressLabel))
+          : '';
         // A deferral to a shared-CI incident links the incident in its
         // word, "Waiting on shared CI · #17463" (hivecommons/hive#17500).
         const incident = sg.detour && sg.number === 30 && remediation === 'deferred' && item.deferral && Number(item.deferral.incident) > 0 && item.deferral.incident_url ? '#' + Number(item.deferral.incident) : '';
@@ -29494,7 +29544,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerWithPersonCard(svgHtml, login, data) {
       const card = stageTrackerPersonCardText(login, stageTrackerPerson(login, data));
       if (!card || !svgHtml) return svgHtml || '';
-      return String(svgHtml).replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
+      const html = String(svgHtml);
+      // A clanker face (clankerFace) is an <img>, which cannot hold an SVG
+      // <title>: the card replaces the face's own title attribute instead.
+      if (/^<img\b/.test(html)) return html.replace(/^(<img\b[^>]*?\s)title="[^"]*"/, (m, head) => head + 'title="' + esc(card) + '"');
+      return html.replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
     }
 
     // Whose row it is for Group → Contributor: a PR's author; an issue's
@@ -62960,6 +63014,7 @@ function burnAreaChart() {
       }
       if (it.dismissed) pills += '<span class="kc-pill" title="Kept as a Knowledge fact only">knowledge only</span>';
       if (it.awaiting_approval) pills += '<span class="kc-pill" data-status="warn" title="Mailed in by a sender outside this hive\'s allowlist: it cannot be shared or transcribed until the owner approves it">awaiting approval</span> ';
+      if (typeof inboxItemPrivacyPillHtml === 'function') pills += inboxItemPrivacyPillHtml(it);
       pills += inboxSharePillsHtml(it, key);
       for (const d of Object.keys(it.share_intents || {})) {
         const si = it.share_intents[d];
@@ -62989,6 +63044,7 @@ function burnAreaChart() {
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
+      if (typeof inboxItemPrivacyButtonHtml === 'function') actions += inboxItemPrivacyButtonHtml(it);
       // Mail actions (inbox-mail.js): flag, archive, trash or restore.
       if (typeof inboxMailRowButtonsHtml === 'function') actions += inboxMailRowButtonsHtml(it);
       // Delete for every item kind (#18694, inbox-delete.js) is the last
@@ -63338,6 +63394,14 @@ function burnAreaChart() {
       // The explicit refusal: never an empty list, never a spinner, never a
       // partially rendered panel.
       if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }
+      // Nothing is visible to this identity (for example a private Inbox it is
+      // not listed on). Say so plainly and render no folder name or count.
+      if (data.empty_state) {
+        if (badge) setSidebarCountBadge(badge, 0, '0 unprocessed');
+        setSectionSummary('inbox-section', 'nothing shared');
+        panel.innerHTML = '<div class="muted-note inbox-empty-shared" role="note">Nothing has been shared with you.</div>';
+        return;
+      }
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
@@ -64413,20 +64477,35 @@ function burnAreaChart() {
       const open = inboxFolderGroupOpen();
       const row = (id, icon, name, extra) => {
         const sel = (_inboxFolderSel || '') === id;
-        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + escapeHtml(id) + '">' +
+        // A private folder is not a drop target for a non-owner: the server
+        // refuses that move, so do not offer it.
+        const droppable = typeof inboxFolderDropAllowed === 'function' ? inboxFolderDropAllowed(id) : true;
+        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '"' + (droppable ? ' data-inbox-drop="' + escapeHtml(id) + '"' : '') + '>' +
           '<button type="button" class="inbox-folder-select" data-action="inboxFolderSelect" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + escapeHtml(name) + '">' +
           '<span class="inbox-folder-icon" aria-hidden="true">' + icon + '</span><span class="inbox-folder-name">' + escapeHtml(name) + '</span></button>' +
           inboxFolderCountHtml(counts[id]) + (extra || '') + '</div>';
       };
       const editBtn = f => '<button type="button" class="inbox-folder-edit" data-action="inboxFolderMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(f.id) + '" data-arg-types="s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Folder actions for ' + escapeHtml(f.name) + '" title="Rename or delete this folder">⋯</button>';
+      // The Inbox row and the system mailboxes are governed by the server's
+      // system_folders list: one the viewer may not see is absent, so it is
+      // never rendered even as an empty row.
+      // An older hive sends no system_folders and the rail keeps its original
+      // look (Inbox always); a newer one lists exactly the visible system
+      // folders, so a hidden Inbox renders no row.
+      const systems = (_inboxCache || {}).system_folders;
+      const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
+      const privacyBtn = typeof inboxFolderPrivacyButtonHtml === 'function' ? inboxFolderPrivacyButtonHtml : () => '';
+      // Rename and delete are owner-only now; do not show the menu to a
+      // read-writer who would get 403.
+      const canManage = typeof inboxFolderLifecycleCanEdit === 'function' ? inboxFolderLifecycleCanEdit() : canFile;
       return '<nav class="inbox-folders-rail" id="inbox-folders-rail" aria-label="Mailboxes">' +
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
-        row('', '📥', 'Inbox') +
-        folders.map(f => row(f.id, '📁', f.name, canFile ? editBtn(f) : '')).join('') +
+        (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
+        folders.map(f => row(f.id, '📁', f.name, (canManage ? editBtn(f) : '') + privacyBtn(f.id, f.name))).join('') +
         '</div>' +
         // The system views (Archive, Trash) sit in their own group.
         (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
@@ -64479,6 +64558,7 @@ function burnAreaChart() {
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
       if (typeof inboxRenameButtonHtml === 'function') html += inboxRenameButtonHtml(it);
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
+      if (typeof inboxItemPrivacyButtonHtml === 'function') html += inboxItemPrivacyButtonHtml(it);
       return html ? '<div class="inbox-actions">' + html + '</div>' : '';
     }
     function inboxReadingPaneHtml() {
@@ -64734,14 +64814,22 @@ function burnAreaChart() {
       if (!inboxFoldersCanFile() || !btn) return;
       const folders = (_inboxCache || {}).folders || [];
       const cur = (inboxFind(src, id) || {}).folder_id || '';
-      const entries = [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }]
-        .concat(folders.map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
+      // Only destinations the viewer can see: the Inbox when its root is
+      // visible, then the visible folders. A hidden folder is not offered.
+      const systems = (_inboxCache || {}).system_folders;
+      const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
+      const dropAllowed = fId => (typeof inboxFolderDropAllowed === 'function' ? inboxFolderDropAllowed(fId) : true);
+      const entries = (hasRoot && dropAllowed('inbox') ? [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }] : [])
+        .concat(folders.filter(f => dropAllowed(f.id)).map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
       inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Move to folder" tabindex="-1">' + entries.map(a =>
         '<button type="button" role="menuitem" class="ham-menu-item' + (a.id === cur ? ' ham-menu-item-hinted' : '') + '" tabindex="-1" data-inbox-move-dest="' + escapeHtml(a.id) + '"' + (a.id === cur ? ' aria-disabled="true"' : '') + '><span>' + escapeHtml(a.label) + (a.id === cur ? ' (current)' : '') + '</span></button>').join('') + '</div>',
         d => { const a = entries.find(x => x.id === d.inboxMoveDest); if (a && a.id !== cur) a.run(); });
     }
     function inboxMoveButtonHtml(it) {
       if (!inboxFoldersCanFile()) return '';
+      // A non-owner cannot move an item out of a private folder: do not show
+      // the control that would 403.
+      if (typeof inboxItemMoveAllowed === 'function' && !inboxItemMoveAllowed(it)) return '';
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 
@@ -64853,6 +64941,168 @@ function burnAreaChart() {
     document.addEventListener('pointercancel', inboxPointerCancel);
     // Once a long-press drag is live, the touch must not scroll the list.
     document.addEventListener('touchmove', e => { if (_inboxPointerDrag && e.cancelable) e.preventDefault(); }, { passive: false });
+    // ── Inbox item and folder privacy ── Default visibility is owner and
+    // read-write. Archive and Trash are owner-only by default. A private flag
+    // with an explicit access list narrows a folder or item to the people
+    // checked in the selector; the list is built from this hive's own access
+    // list (access_people in GET /api/inbox), never a free-text field, and
+    // the server intersects it with live hive access on every read.
+    //
+    // The selector is a native checkbox per person inside a labelled
+    // fieldset, so it works by keyboard (Tab, Space) and announces each
+    // person and its checked state to a screen reader. The current selection
+    // is the checked set, repeated as a summary line.
+
+    let _inboxPrivacyPending = null;
+    function inboxPrivacyPeople() { return ((_inboxCache || {}).access_people) || []; }
+    // Item and folder privacy is owner-only on the server. Do not render a
+    // lock that would answer 403 to a read-writer.
+    function inboxPrivacyCanEdit() {
+      return typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile() &&
+        typeof viewerIsOwner === 'function' && viewerIsOwner();
+    }
+    // Folder lifecycle (rename, delete, privacy) is owner-only; filing into
+    // and out of public folders stays available to read-writers.
+    function inboxFolderLifecycleCanEdit() { return inboxPrivacyCanEdit(); }
+    // A private folder is not a move destination for a non-owner, and an item
+    // inside one cannot be moved out by a non-owner. The server enforces the
+    // same rule; this keeps the rail and picker from offering a 403.
+    function inboxFolderIsPrivate(id) {
+      const sid = id || 'inbox';
+      const systems = (_inboxCache || {}).system_folders;
+      if (Array.isArray(systems)) {
+        const sf = systems.find(f => f.id === sid || (sid === 'inbox' && f.kind === 'root'));
+        if (sf) return !!sf.private;
+      }
+      const cf = (((_inboxCache || {}).folders) || []).find(f => f.id === id);
+      return !!(cf && cf.private);
+    }
+    function inboxFolderDropAllowed(id) {
+      if (inboxFolderLifecycleCanEdit()) return true;
+      return !inboxFolderIsPrivate(id);
+    }
+    function inboxItemMoveAllowed(it) {
+      if (!it) return true;
+      if (inboxFolderLifecycleCanEdit()) return true;
+      return !inboxFolderIsPrivate(it.folder_id || '');
+    }
+    function inboxPersonLabel(p) { return p && (p.name || p.identity) || 'unknown'; }
+
+    function inboxPrivacyPeopleHtml(selected, fieldPrefix) {
+      const people = inboxPrivacyPeople();
+      const sel = new Set((selected || []).map(s => String(s || '').toLowerCase().replace(/^github:/, '')));
+      if (!people.length) return '<p class="muted-note m-0">This hive has no owner or read-write people in its access list yet, so a private entry can be seen by nobody.</p>';
+      return '<fieldset class="inbox-privacy-people"><legend class="muted-xs">People who can see this when private</legend>' +
+        people.map((p, i) => {
+          const key = String(p.identity || '').toLowerCase().replace(/^github:/, '');
+          const checked = sel.has(key) ? ' checked' : '';
+          const id = fieldPrefix + '-' + i;
+          return '<label class="inbox-privacy-person" for="' + escapeHtml(id) + '">' +
+            '<input type="checkbox" id="' + escapeHtml(id) + '" value="' + escapeHtml(p.identity || '') + '"' + checked + ' data-inbox-privacy-person="1">' +
+            '<span class="inbox-privacy-person-name">' + escapeHtml(inboxPersonLabel(p)) + '</span>' +
+            (p.role ? '<span class="muted-xs inbox-privacy-person-role">' + escapeHtml(p.role) + '</span>' : '') +
+            '</label>';
+        }).join('') + '</fieldset>';
+    }
+
+    function inboxPrivacyDialogHtml(kind, current, extra) {
+      const privateNow = !!(current && current.private);
+      return '<p class="muted-note m-0">' + escapeHtml(extra || '') + '</p>' +
+        '<label class="inbox-privacy-toggle"><input type="checkbox" id="inbox-privacy-private"' + (privateNow ? ' checked' : '') + ' data-change-action="inboxPrivacyToggle" data-ux-tier="beginner"> Private: only the people checked below may see it</label>' +
+        '<div id="inbox-privacy-people-wrap"' + (privateNow ? '' : ' hidden') + '>' + inboxPrivacyPeopleHtml(current && current.access, 'inbox-privacy-person') + '</div>' +
+        '<div class="hive-dialog-error" role="alert" id="inbox-privacy-error"></div>' +
+        '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
+        '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxPrivacySave" data-arg0="' + escapeHtml(kind) + '" data-ux-tier="beginner">Save</button></div>';
+    }
+
+    function inboxPrivacyToggle() {
+      const cb = document.getElementById('inbox-privacy-private');
+      const wrap = document.getElementById('inbox-privacy-people-wrap');
+      if (wrap) wrap.hidden = !(cb && cb.checked);
+    }
+
+    function inboxPrivacySelected() {
+      const out = [];
+      document.querySelectorAll('[data-inbox-privacy-person]:checked').forEach(el => { if (el.value) out.push(el.value); });
+      return out;
+    }
+
+    // The dialog title is written into the modal's innerHTML, and the name
+    // arrives through a dispatcher data-arg (untrusted: a folder name is only
+    // trimmed and length-capped). Escape it here so a hostile name renders as
+    // inert text; never concatenate an action arg into markup raw.
+    function inboxFolderPrivacyTitle(name) {
+      return 'Privacy for “' + escapeHtml(name || 'folder') + '”';
+    }
+    function inboxFolderPrivacyOpen(folderId, name) {
+      if (!inboxPrivacyCanEdit()) return;
+      const id = folderId || 'inbox';
+      _inboxPrivacyPending = { folderId: id };
+      let current = null;
+      if (id === 'inbox' || id === 'archive' || id === 'trash') {
+        current = (((_inboxCache || {}).system_folders) || []).find(f => f.id === id) || { private: false, access: [] };
+      } else {
+        current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || { private: false, access: [] };
+      }
+      kbShowModal(inboxFolderPrivacyTitle(name),
+        inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
+        { width: '460px' });
+      const el = document.getElementById('inbox-privacy-private');
+      if (el && el.focus) el.focus();
+    }
+
+    function inboxItemPrivacyOpen(src, id) {
+      if (!inboxPrivacyCanEdit()) return;
+      const it = (typeof inboxFind === 'function' ? inboxFind(src, id) : null) || {};
+      _inboxPrivacyPending = { source: src, itemId: id };
+      kbShowModal('Privacy for this item',
+        inboxPrivacyDialogHtml('item', { private: it.private, access: it.access }, 'Default: owner and read-write see this item. A private item is visible only to the people checked.'),
+        { width: '460px' });
+      const el = document.getElementById('inbox-privacy-private');
+      if (el && el.focus) el.focus();
+    }
+
+    async function inboxPrivacySave(kind) {
+      const errEl = document.getElementById('inbox-privacy-error');
+      const privateCb = document.getElementById('inbox-privacy-private');
+      const isPrivate = !!(privateCb && privateCb.checked);
+      const access = isPrivate ? inboxPrivacySelected() : [];
+      if (isPrivate && !access.length && inboxPrivacyPeople().length) {
+        if (errEl) errEl.textContent = 'Choose at least one person, or turn Private off.';
+        return;
+      }
+      const pending = (_inboxPrivacyPending || {});
+      let url = '', body = { private: isPrivate, access };
+      if (kind === 'folder') { url = '/api/inbox/privacy/folder'; body.folder_id = pending.folderId || 'inbox'; }
+      else { url = '/api/inbox/privacy/item'; body.source = pending.source; body.item_id = pending.itemId; }
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        kbCloseModal();
+        showToast('Privacy saved', 'success');
+        await fetchInbox();
+      } catch (e) {
+        if (errEl) errEl.textContent = e.message; else showToast('Could not save privacy: ' + e.message, 'error');
+      }
+    }
+
+    // Rail controls: a lock button on each folder row, and a lock on an item.
+    function inboxFolderPrivacyButtonHtml(folderId, name) {
+      if (!inboxPrivacyCanEdit()) return '';
+      return '<button type="button" class="inbox-folder-privacy" data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(folderId || 'inbox') + '" data-arg1="' + escapeHtml(name || '') + '" data-arg-types="s,s" aria-label="Privacy for ' + escapeHtml(name || 'this folder') + '" title="Choose who can see this folder">🔒</button>';
+    }
+    function inboxItemPrivacyButtonHtml(it) {
+      if (!inboxPrivacyCanEdit() || !it) return '';
+      return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-privacy" data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s" aria-label="Privacy for this item" title="Choose who can see this item">' + (it.private ? '🔒' : '🔓') + '</button>';
+    }
+    // A visible marker so a private item is recognisable in the list.
+    function inboxItemPrivacyPillHtml(it) {
+      if (!it || !it.private) return '';
+      const n = (it.access || []).length;
+      return '<span class="kc-pill inbox-private-pill" title="Private: only the selected people can see this item">🔒 private' + (n ? ' (' + n + ')' : '') + '</span> ';
+    }
+
     // ── Inbox mail actions (hivecommons/hive#24422), on the folder shell:
     // read/unread and flags, the Archive and Trash mailboxes, server-side
     // search, bulk actions and Apple Mail's keyboard shortcuts. All state
@@ -64879,6 +65129,10 @@ function burnAreaChart() {
     function inboxMailViewSel() { return inboxMailEnabled() ? _inboxMailViewSel : ''; }
     function inboxMailSearchActive() { return !!_inboxMailSearchItems; }
     function inboxMailCanWrite() { return inboxMailEnabled() && inboxCanShare(window._hiveRole); }
+    function inboxMailCanMoveTo(view) {
+      const systems = (_inboxCache || {}).system_folders;
+      return inboxMailCanWrite() && (!view || !Array.isArray(systems) || systems.some(f => f.kind === view));
+    }
 
     // Which items the list shows: search results while searching, otherwise
     // the selected view's items (the Inbox or a folder lists mailbox ""
@@ -64913,7 +65167,7 @@ function burnAreaChart() {
     // ── Read/unread and flags ── Optimistic, rolled back and reported on
     // failure, like moves.
     async function inboxMailSetState(keys, patch, onDone) {
-      if (!inboxMailCanWrite() || !keys.length) return;
+      if (!inboxMailCanWrite() || !keys.length || ('mailbox' in patch && !inboxMailCanMoveTo(patch.mailbox))) return;
       const items = (_inboxCache || {}).items || [];
       const touched = [];
       for (const it of items) {
@@ -64968,8 +65222,8 @@ function burnAreaChart() {
         return flag + '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-restore" data-action="inboxMailRestore" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Restore to the Inbox" title="Restore to the Inbox">♻</button>';
       }
       return flag +
-        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-archive" data-action="inboxMailArchive" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Archive" title="Archive (e)">🗄</button>' +
-        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-trash" data-action="inboxMailTrash" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Move to Trash" title="Move to Trash (#)">🗑</button>';
+        (inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) ? '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-archive" data-action="inboxMailArchive" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Archive" title="Archive (e)">🗄</button>' : '') +
+        (inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) ? '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-trash" data-action="inboxMailTrash" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Move to Trash" title="Move to Trash (#)">🗑</button>' : '');
     }
     // Bulk, from the multi-select Hive menu.
     function inboxMailSelectedKeys() { return Array.from(_inboxSelected); }
@@ -64988,8 +65242,8 @@ function burnAreaChart() {
         { id: 'mail-move', label: 'Move to folder…' },
         { id: 'mail-read', label: 'Mark read' },
         { id: 'mail-unread', label: 'Mark unread' },
-        { id: 'mail-archive', label: 'Archive' },
-        { id: 'mail-trash', label: 'Move to Trash' },
+        ...(inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) ? [{ id: 'mail-archive', label: 'Archive' }] : []),
+        ...(inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) ? [{ id: 'mail-trash', label: 'Move to Trash' }] : []),
       ] }];
     }
     function inboxMailMovePicker(keys) {
@@ -65035,13 +65289,19 @@ function burnAreaChart() {
         return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + (view === INBOX_MAIL_VIEW_TRASH ? view : '') + '">' +
           '<button type="button" class="inbox-folder-select" data-action="inboxMailSelectView" data-ux-tier="beginner" data-arg0="' + view + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + INBOX_MAIL_VIEW_LABELS[view] + '">' +
           '<span class="inbox-folder-icon" aria-hidden="true">' + INBOX_MAIL_VIEW_ICONS[view] + '</span><span class="inbox-folder-name">' + INBOX_MAIL_VIEW_LABELS[view] + '</span></button>' +
-          '<span class="inbox-folder-count">' + (n || '') + '</span></div>';
+          '<span class="inbox-folder-count">' + (n || '') + '</span>' +
+          (typeof inboxFolderPrivacyButtonHtml === 'function' ? inboxFolderPrivacyButtonHtml(view, INBOX_MAIL_VIEW_LABELS[view]) : '') + '</div>';
       };
-      return '<div class="inbox-folders-group-title muted-xs">Mailbox</div>' +
-        '<div class="inbox-folders-list">' +
-        row(INBOX_MAIL_VIEW_ARCHIVE, counts[INBOX_MAIL_VIEW_ARCHIVE]) +
-        row(INBOX_MAIL_VIEW_TRASH, counts[INBOX_MAIL_VIEW_TRASH]) +
-        '</div>';
+      // Only the system mailboxes the server says this viewer may see are
+      // rendered; Archive and Trash are owner-only by default and may be
+      // private. A hidden one never appears, even as an empty row.
+      // An older hive sends no system_folders, so both mailboxes render as
+      // before. A newer one lists exactly what the viewer may see.
+      const systems = (_inboxCache || {}).system_folders;
+      const sys = kind => Array.isArray(systems) ? systems.find(f => f.kind === kind) : true;
+      const rows = [INBOX_MAIL_VIEW_ARCHIVE, INBOX_MAIL_VIEW_TRASH].filter(v => sys(v)).map(v => row(v, counts[v])).join('');
+      return rows ? '<div class="inbox-folders-group-title muted-xs">Mailbox</div>' +
+        '<div class="inbox-folders-list">' + rows + '</div>' : '';
     }
     // Unread is the viewer's read state (an unprocessed item starts
     // unread); an older payload falls back to the triaged state.
@@ -65116,8 +65376,8 @@ function burnAreaChart() {
         case 'j': case 'ArrowDown': e.preventDefault(); inboxMailCursorMove(1); break;
         case 'k': case 'ArrowUp': e.preventDefault(); inboxMailCursorMove(-1); break;
         case 'Enter': if (it) { e.preventDefault(); open(); } break;
-        case 'e': if (it) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
-        case '#': if (it) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
+        case 'e': if (it && inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE)) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
+        case '#': if (it && inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH)) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
         case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
@@ -65127,7 +65387,8 @@ function burnAreaChart() {
     });
     function inboxShortcutsHelp() {
       kbShowModal('Keyboard shortcuts',
-        '<table class="inbox-shortcuts-table"><tbody>' + INBOX_SHORTCUTS.map(([k, d]) =>
+        '<table class="inbox-shortcuts-table"><tbody>' + INBOX_SHORTCUTS.filter(([k]) =>
+          k === 'e' ? inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) : k === '#' ? inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) : true).map(([k, d]) =>
           '<tr><td><kbd>' + escapeHtml(k) + '</kbd></td><td>' + escapeHtml(d) + '</td></tr>').join('') + '</tbody></table>', { width: '440px' });
     }
     // ── Inbox: delete any item (hivecommons/hive#18694) ──
@@ -71431,6 +71692,39 @@ function burnAreaChart() {
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
       const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
+    }
+
+    /* A tracker row's clanker face: the contributor whose relay is running the
+       agent, drawn in the slot the robot glyph used to occupy. The operator
+       asked to see WHO is acting without hovering (#22383 extended).
+
+       Deliberately NOT linked. The face sits inside the row's own link (the
+       #number chip) or inside the chevron, and a second anchor inside those
+       would nest one interactive element in another. The row's title already
+       names the person; this only has to show the face.
+
+       Only a login we actually HAVE is drawn. A contributor id (c-<hex>) is a
+       relay identity, not a GitHub account, and there is no avatar URL to
+       derive from it - so a row that knows only the id keeps the existing
+       glyph. On a load error the image is swapped back to that same glyph by
+       the hamFaceFallback handler (data-face-* carries what the fallback
+       needs), never left as a hole or a broken-image icon. */
+    const CLANKER_FACE_PX = 13;
+    function clankerFace(kind, login, cls, label, px) {
+      const name = String(login || '').trim().replace(/^@/, '');
+      const size = Number(px) || CLANKER_FACE_PX;
+      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
+      const title = String(label || '') || `@${name}'s clanker`;
+      // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
+      // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      // The round crop and baseline nudge live in the .ham-face rule
+      // (tracker.css), not inline: the style ratchet only goes down.
+      return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
+        `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
+        `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
+        `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
+        `data-face-label="${esc(title)}">`;
     }
 
     /* identityKeyProvider classifies a raw identity key by its prefix —
@@ -80401,6 +80695,17 @@ function burnAreaChart() {
       if (!labels.length) return '.';
       return ' with ' + labels.map(l => '<code>' + escapeHtml(l) + '</code>').join(' + ') + (labels.length === 1 ? ' label.' : ' labels.');
     }
+    // labels_missing names labels the issue was filed without because they
+    // could not be created (#25113). Without ai-fix-requested the gap may
+    // never reach the work queue, so a create is never shown as plainly done.
+    function acmmMissingLabelText(missing) {
+      if (!Array.isArray(missing) || !missing.length) return '';
+      return 'Filed without ' + missing.join(', ') + (missing.includes('ai-fix-requested') ? ': agents will not pick it up until the label is added.' : '.');
+    }
+    function acmmMissingLabelNote(missing) {
+      const text = acmmMissingLabelText(missing);
+      return text ? '<p class="error-note mt-3">⚠ ' + escapeHtml(text) + '</p>' : '';
+    }
 
     async function acmmUseSerializedLane(repo, btn) {
       const origText = btn.textContent;
@@ -80546,9 +80851,10 @@ function burnAreaChart() {
         }
         const data = await r.json();
         const opened = acmmRememberIssue(repo + ':' + criterionId, data);
-        btn.innerHTML = '✅ <a href="' + escapeHtml(data.issue_url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a>';
-        btn.title = 'Opened on ' + acmmTrackerName(opened.tracker);
-        btn.style.borderColor = 'var(--green)';
+        const missingText = acmmMissingLabelText(data.labels_missing);
+        btn.innerHTML = (missingText ? '⚠ ' : '✅ ') + '<a href="' + escapeHtml(data.issue_url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a>';
+        btn.title = 'Opened on ' + acmmTrackerName(opened.tracker) + (missingText ? '. ' + missingText : '');
+        btn.style.borderColor = missingText ? 'var(--yellow)' : 'var(--green)';
       } catch (e) {
         btn.textContent = '⚠ Error';
         setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 3000);
@@ -80595,7 +80901,7 @@ function burnAreaChart() {
         const where = opened.tracker === 'linear'
           ? ' in Linear (team <code>' + escapeHtml(data.team || '') + '</code>) for <strong>' + escapeHtml(repo) + '</strong>.'
           : ' created on <strong>' + escapeHtml(repo) + '</strong>' + acmmLabelNote(data.labels, ' with <code>acmm</code> and <code>ai-fix-requested</code> labels.');
-        acmmShowDialog('Issue Created', '<p class="text-base">Issue <a class="text-info" href="' + escapeHtml(data.issue_url) + '" target="_blank">' + escapeHtml(acmmIssueRef(opened)) + '</a>' + where + '</p>');
+        acmmShowDialog('Issue Created', '<p class="text-base">Issue <a class="text-info" href="' + escapeHtml(data.issue_url) + '" target="_blank">' + escapeHtml(acmmIssueRef(opened)) + '</a>' + where + '</p>' + acmmMissingLabelNote(data.labels_missing));
       } catch (e) {
         acmmShowDialog('Issue Creation Failed', '<p class="error-note">Network error: ' + escapeHtml(e.message) + '</p>');
       }
@@ -80701,7 +81007,12 @@ function burnAreaChart() {
       // Labels the server actually applied: a personal-account merge-queue
       // ticket carries acmm without ai-fix-requested.
       const batchLabels = new Set();
-      const noteLabels = (data) => { (data && data.labels || []).forEach(l => batchLabels.add(l)); return data; };
+      const batchMissing = new Set();
+      const noteLabels = (data) => {
+        (data && data.labels || []).forEach(l => batchLabels.add(l));
+        (data && data.labels_missing || []).forEach(l => batchMissing.add(l));
+        return data;
+      };
       const recordFailure = async (where, r) => {
         failed++;
         let reason;
@@ -80756,6 +81067,7 @@ function burnAreaChart() {
       // diagnosis — show it only when something was actually created (#5873).
       const labelNote = acmmEffectiveTracker() === 'linear' ? ' in Linear.' : acmmLabelNote(batchLabels.size ? Array.from(batchLabels) : null, ' with <code>acmm</code> + <code>ai-fix-requested</code> labels.');
       let html = '<p class="text-base">' + created + ' issue(s) created' + (skipped > 0 ? ', ' + skipped + ' already existed' : '') + (created > 0 ? labelNote : '.') + '</p>';
+      html += acmmMissingLabelNote(batchMissing.size ? Array.from(batchMissing) : null);
       if (failed > 0) {
         html += '<p class="text-base mt-4">' + failed + ' failed:</p>';
         for (const [reason, wheres] of failures) {
@@ -90013,6 +90325,14 @@ function burnAreaChart() {
             <div id="hub-set-${key}" class="config-toggle-switch ${on ? 'on' : ''} ${owner ? '' : 'disabled'}" data-action="toggleConfigSwitch" data-section="hub" data-key="${key}" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">${esc(label)} ${yamlHint(path)} ${mark(label, tip)} <span class="text-muted">— ${help}</span></span>
           </div>`;
+      const select = (key, label, path, value, options, help, tip) => `
+          <div class="config-field">
+            <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
+            <select id="hub-set-${key}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
+              ${options.map(o => `<option value="${esc(o)}" ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            </select>
+            <div class="config-help">${help}</div>
+          </div>`;
       const secret = (key, label, path, isSet, help, tip) => `
           <div class="config-field">
             <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)} <span class="text-muted">${isSet ? 'set (hidden)' : 'not set'}</span></label>
@@ -90035,6 +90355,10 @@ function burnAreaChart() {
             ${text('contribute_already_done_label', 'Already-done label', 'hub.contribute_already_done_label', st.contribute_already_done_label, 'Default (' + (def.contribute_already_done_label || 'hive/already-done') + ')', 'Applied to issues a contributor found already resolved. Empty restores the default.' + live, 'Applied to issues a contributor found already resolved. It is also in the default contribute skip label set, so labelled issues stay out of the offer queue until a maintainer removes it. Empty restores the default (hive/already-done).')}
             ${num('contribute_already_done_hold_days', 'Already-done hold (days)', 'hub.contribute_already_done_hold_days', st.contribute_already_done_hold_days, def.contribute_already_done_hold_days || 30, 0, 365, 'Offer suppression after an "already done" verdict, 1–365. 0 restores the default.' + live, 'The longer offer suppression for an already-done verdict while the label/comment path is pending or if cited evidence cannot be verified. Separate from the task cooldown. 0 restores the default (30).')}
             ${num('contribute_wall_retention_days', 'Contributor wall retention (days)', 'hub.contribute_wall_retention_days', hub.contribute_wall_retention_days, def.contribute_wall_retention_days || 90, 0, 3650, 'Older wall posts are pruned, 0–3650. 0 restores the default.' + live, 'Bounds wall posts stored on the hub data volume next to contributor profiles. Older posts are pruned on load/write. 0 means the dashboard default (90 days).')}
+          </div>
+          <div class="config-field-row">
+            ${select('contribute_fix_lent_push', 'Lend a push key for rework', 'hub.contribute_fix_lent_push', st.contribute_fix_lent_push || def.contribute_fix_lent_push || 'off', ['off', 'fallback', 'always'], 'off by default. fallback: only when no connected relay can push to the PR itself, or after it has waited an hour. always: any relay at or above the tier below.' + live, 'Lets the hub give a PR\'s rework to a relay whose contributor cannot push to the PR\'s branch, lending that one task a short-lived push key for the PR\'s repository only. The key is revoked when the task ends. A PR from a fork is lent only when its author allows maintainer edits.')}
+            ${select('contribute_fix_lent_push_min_tier', 'Lowest tier lent a push key', 'hub.contribute_fix_lent_push_min_tier', st.contribute_fix_lent_push_min_tier || def.contribute_fix_lent_push_min_tier || 'trusted', ['contributor', 'trusted', 'merger'], 'trusted by default. A newcomer is never lent a key.' + live, 'The lowest trust tier a relay needs before the hub lends it a push key. A newcomer is never lent one, whatever this says.')}
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}
@@ -113390,6 +113714,21 @@ function burnAreaChart() {
       kbNextPage: function () { kbChangePage(1); },
       gh18: function (event, A) { kbRemoveGitSource(A[0],A[1]); },
       gh19: function (event, A) { this.style.display='none'; },
+      /* A tracker row's clanker face that cannot load becomes the actor's own
+         glyph rather than a hole: the row must still say WHO is on it. The
+         image carries the glyph's class, kind and label (clankerFace), so the
+         fallback is byte-identical to a row that knows no login. */
+      hamFaceFallback: function () {
+        const svg = typeof stageTrackerIcon === 'function'
+          ? stageTrackerIcon(this.getAttribute('data-face-kind') || 'clanker',
+            this.getAttribute('data-face-class') || 'ham-ico ham-actor-ico',
+            this.getAttribute('data-face-label') || '')
+          : '';
+        if (!svg) { this.style.display = 'none'; return; }
+        const holder = document.createElement('span');
+        holder.innerHTML = svg;
+        this.replaceWith(holder.firstChild || holder);
+      },
       gh20: function (event, A) { this.style.borderColor='var(--blue)'; },
       gh21: function (event, A) { this.style.borderColor='var(--border)'; },
       gh22: function (event, A) { this.style.borderColor='var(--muted)'; },
