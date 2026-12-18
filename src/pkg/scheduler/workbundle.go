@@ -166,11 +166,15 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 		if root.IsBlocked() {
 			s.logBundleDecision("work bundle: family root blocked, children stay separate", key, children,
 				"root has an open blocker outside the family")
+			s.auditBundleDecision(github.AuditActionConsolidatorBundleSkipped, bundleDecisionRootBlocked, key, children,
+				"root has an open blocker outside the family")
 			continue
 		}
 		directive := github.ParseBundleDirective(root.Body)
 		if directive == github.BundleDirectiveSeparate {
 			s.logBundleDecision("work bundle: maintainer directive keeps children separate", key, children,
+				"dispatch directive on the root: separate")
+			s.auditBundleDecision(github.AuditActionConsolidatorBundleSkipped, bundleDecisionSeparate, key, children,
 				"dispatch directive on the root: separate")
 			continue
 		}
@@ -228,8 +232,10 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 			}
 			if len(bundle.Joined) > 0 {
 				s.logBundleDecision("work bundle: late children joined the held bundle", key, bundle.Joined, bundle.Reason)
+				s.auditBundleDecision(github.AuditActionConsolidatorBundleGrouped, bundleDecisionJoined, key, bundle.Joined, bundle.Reason)
 			} else if !mine {
 				s.logBundleDecision("work bundle: same-file children grouped into one work package", key, bundle.Children, bundle.Reason)
+				s.auditBundleDecision(github.AuditActionConsolidatorBundleGrouped, bundleDecisionGrouped, key, bundle.Children, bundle.Reason)
 			}
 			// A held bundle whose root is no longer offered is renewed but
 			// only re-offered when it has news for the holder.
