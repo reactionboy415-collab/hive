@@ -53,6 +53,7 @@ test-list-empty	step	^##\[error\]go test -list produced no test functions
 test-list-empty	silent-step	\bgo test\b.*\s-list\b
 upstream-download-5xx	step	^(?:#\d+ \d+(?:\.\d+)? )?curl: \(22\) The requested URL returned error: 5\d\d$
 upstream-download-5xx	step	^##\[error\]Unexpected HTTP response: 5\d\d$
+ws-dispatch-orphaned	step	\[contribute-ws\] fix-pr dispatch orphaned by a dropped connection; requeued
 
 # Reserved class `derived`: the job failed only to REPORT that other jobs
 # failed (v2 Tests' shard gate). Keep these rows last.
